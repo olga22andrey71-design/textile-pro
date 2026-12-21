@@ -89,7 +89,11 @@ const CORNICE = [
   ['st41', 'СТ-41 (замер от верха карниза)', 4.5, true],
   ['pipe', 'Труба (замер от верха трубы)', 5.5, true],
 ];
-const PRODUCTS_CALC = { 'Портьеры': 10, 'Тюль': 0, 'Римские шторы': 0 }; // обработка низа, см: портьеры — двойная подгибка 5 × 5; тюль — заводской утяжелитель; римские — не задано
+/* Припуски в крое, см. Портьеры: низ 10 (двойная подгибка 5 × 5).
+   Тюль: по бокам 1 см на каждую сторону (всего 2), низ не обрабатываем (утяжелитель).
+   Римские: по бокам 2 × 2 = 4 см с каждой стороны (всего 8), сверху 2 см под велкро,
+   снизу 5 см (ленты с тоннелями) или 1,5 см × число складок (кулисы под фиберглас). */
+const PRODUCT_LIST = ['Портьеры', 'Тюль', 'Римские шторы'];
 const PREPAID_LIMIT = 14; // дней от предоплаты до сдачи заказа
 /* Шаги заказной позиции: от заказа ткани до сдачи клиенту. Порядок важен. */
 const ORDER_STEPS = [
@@ -395,7 +399,11 @@ function viewCalc() {
       <label>Длина карниза L, м<input name="L" type="number" step="0.01" min="0"></label>
       <label>Коэффициент сборки k<input name="k" type="number" step="0.1" min="1" value="2"></label>
       <label>Припуск на обработку в крое по ширине, м<input name="allow" type="number" step="0.01" min="0" value="0"></label>
-      <label>Изделие<select name="product">${Object.keys(PRODUCTS_CALC).map(p => `<option>${p}</option>`).join('')}</select></label>
+      <label>Изделие<select name="product">${PRODUCT_LIST.map(p => `<option>${p}</option>`).join('')}</select></label>
+      <label>Римские: кулиса<select name="rtype">
+        <option value="tunnel">лента с тоннелями (низ +5 см)</option>
+        <option value="fiberglass">кулисы под фиберглас (низ +1,5 см × складки)</option></select></label>
+      <label>Римские: количество складок<input name="folds" type="number" step="1" min="0" value="0"></label>
       <label>Гребешок, см (0, если нет)<input name="comb" type="number" step="0.1" min="0" value="0"></label>
       <label>Ширина шторной ленты, см (из карточки товара)<input name="tape" type="number" step="0.1" min="0" value="0"></label>
       <label>В ТЗ высоту даём<select name="mode">
@@ -410,13 +418,30 @@ function calcValues(f) {
   const num = v => parseFloat(String(v ?? '').replace(',', '.')) || 0;
   const c = CORNICE.find(x => x[0] === f.cornice) || CORNICE[0];
   const L = num(f.L), k = num(f.k), allow = num(f.allow), M = num(f.measure), gap = num(f.gap);
-  const comb = num(f.comb), tape = num(f.tape), hem = PRODUCTS_CALC[f.product] ?? 0;
+  const comb = num(f.comb), tape = num(f.tape), folds = num(f.folds);
+  let sideCm = 0, topCm = tape, hem = 0;                 // припуски в крое, см
+  if (f.product === 'Портьеры') { hem = 10; }
+  else if (f.product === 'Тюль') { sideCm = 2; }
+  else if (f.product === 'Римские шторы') {
+    sideCm = 8; topCm = 2;
+    hem = f.rtype === 'fiberglass' ? 1.5 * folds : 5;
+  }
   const width = L * k;                                   // ширина готового изделия, м
-  const cut = width + allow;                             // ширина в крое, м
+  const cut = width + allow + sideCm / 100;              // ширина в крое, м
   const loop = M ? M - c[2] - gap : null;                // высота от петли до низа, см
   const top = loop === null ? null : loop + comb;        // габаритная высота: от верха до низа (гребешок входит), см
-  const cutH = top === null ? null : top + tape + hem;   // высота в крое, см
-  return { width, cut, loop, top, cutH, comb, tape, hem, mode: f.mode, fromTop: c[3], product: f.product };
+  const cutH = top === null ? null : top + topCm + hem;  // высота в крое, см
+  return { width, cut, loop, top, cutH, comb, topCm, hem, sideCm, mode: f.mode, fromTop: c[3], product: f.product, rtype: f.rtype, folds };
+}
+
+function cutNote(v) {
+  const cm = x => x.toFixed(1).replace('.', ',') + ' см';
+  const parts = [];
+  if (v.sideCm) parts.push(`по бокам +${cm(v.sideCm)}`);
+  parts.push(`сверху +${cm(v.topCm)} (${v.product === 'Римские шторы' ? 'под велкро' : 'под шторную ленту'})`);
+  if (v.hem) parts.push(`низ +${cm(v.hem)}${v.product === 'Римские шторы' ? (v.rtype === 'fiberglass' ? ` (1,5 × ${v.folds} складок)` : ' (кулиса для утяжелителя)') : ' (двойная подгибка)'}`);
+  else parts.push('низ без обработки');
+  return `В крое: ${parts.join(', ')}. ${v.fromTop ? 'Замер от верха карниза.' : ''}`;
 }
 
 function updateCalc() {
@@ -438,8 +463,7 @@ function updateCalc() {
       <div class="stat"><span>Высота в крое</span><b>${ok ? cm(v.cutH) : '—'}</b></div>
     </div>
     <p><b>Для ТЗ:</b> ${tz}</p>
-    <small class="muted">В крое по высоте добавлено: ширина шторной ленты ${cm(v.tape)} (сверху) и низ ${cm(v.hem)} (${esc(v.product)}). ${v.fromTop ? 'Замер от верха карниза.' : ''}
-    ${v.product === 'Римские шторы' ? ' Для римских штор обработку низа пока не задали — стоит 0 см.' : ''}</small>`;
+    <small class="muted">${cutNote(v)}</small>`;
 }
 
 /* ============ Главная ============ */
