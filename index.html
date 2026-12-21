@@ -59,6 +59,7 @@ const DAY = 86400000;
 const TABS = [
   ['home', 'Главная'],
   ['tasks', 'Задачи и дедлайны'],
+  ['trips', 'Выезды'],
   ['orders', 'Заказы'],
   ['clients', 'Клиенты'],
   ['stock', 'Склад'],
@@ -78,6 +79,30 @@ const PRODUCTS = ['Шторы', 'Тюль', 'Римские шторы', 'Лам
 const CHANNELS = ['WB', 'Сайт', 'Соцсети', 'Рассылка клиентам', 'Распродажа в салоне', 'Другое'];
 const CSTAT = ['Идея', 'В работе', 'Готово', 'Остановлено'];
 const MTYPE = ['Доход', 'Расход'];
+const TRIP_PURPOSE = ['Замер', 'Вывешивание', 'Получить изделие у швеи', 'Другое'];
+const PREPAID_LIMIT = 14; // дней от предоплаты до сдачи заказа
+/* Шаги заказной позиции: от заказа ткани до сдачи клиенту. Порядок важен. */
+const ORDER_STEPS = [
+  'Уточнить наличие и цену у поставщика',
+  'Забронировать (если заказ пока предварительный)',
+  'Внесена предоплата клиентом',
+  'Заявка на ткань поставщику',
+  'Получен счёт от поставщика',
+  'Счёт оплачен',
+  'Получены габариты и вес груза',
+  'Создана ТТН (СДЭК) и отправлена поставщику',
+  'Груз доставлен на адрес',
+  'Приходовано в 1С',
+  'Внесено в учёт: товар закреплён за заказом и клиентом',
+  'Ткань отрезана или отсчитана под пошив',
+  'ТЗ для швеи составлено',
+  'ТЗ отправлено швее, срок согласован',
+  'Изделие получено от швеи',
+  'Проверено по качеству и количеству',
+  'Шторная лента стянута по длине карниза',
+  'Дата сдачи или вывешивания согласована с клиентом',
+  'Изделие сдано клиенту',
+];
 
 /* Описание полей каждого раздела: по ним строятся формы */
 const ENT = {
@@ -94,7 +119,21 @@ const ENT = {
     { k: 'price', l: 'Сумма, ₽', t: 'number' },
     { k: 'prepaid', l: 'Внесено клиентом, ₽', t: 'number' },
     { k: 'deadline', l: 'Срок сдачи', t: 'date' },
+    { k: 'prepaidDate', l: 'Дата предоплаты', t: 'date' },
+    { k: 'supplier', l: 'Поставщик ткани', t: 'text' },
+    { k: 'ttn', l: 'Номер ТТН (СДЭК)', t: 'text' },
+    { k: 'measures', l: 'Замеры (ширина, высота, карниз)', t: 'textarea' },
+    { k: 'wishes', l: 'Пожелания клиента', t: 'textarea' },
+    { k: 'photos', l: 'Ссылка на папку с фото и эскизами', t: 'text' },
     { k: 'note', l: 'Заметки', t: 'textarea' },
+  ]},
+  trips: { title: 'Выезд', fields: [
+    { k: 'date', l: 'Дата', t: 'date', req: true, d: 'today' },
+    { k: 'time', l: 'Время (например, 10:00)', t: 'text' },
+    { k: 'purpose', l: 'Цель', t: 'select', o: TRIP_PURPOSE, d: 'Замер' },
+    { k: 'client', l: 'Клиент / объект', t: 'text' },
+    { k: 'hours', l: 'Часов на выезд (дорога + работа)', t: 'number' },
+    { k: 'note', l: 'Комментарий', t: 'textarea' },
   ]},
   clients: { title: 'Клиент', fields: [
     { k: 'name', l: 'Имя / название', t: 'text', req: true },
@@ -137,7 +176,7 @@ const ENT = {
 
 /* ============ Состояние ============ */
 function empty() {
-  return { tasks: [], orders: [], clients: [], stock: [], money: [], campaigns: [], events: [],
+  return { tasks: [], trips: [], orders: [], clients: [], stock: [], money: [], campaigns: [], events: [],
            settings: { idleDays: 60 } };
 }
 function load() {
@@ -170,6 +209,9 @@ const isOver = t => !t.done && !!t.due && t.due < todayStr();
 const daysSince = s => diffDays(todayStr(), s.last || (s.created || todayStr()).slice(0, 10));
 const isIdle = s => (+s.qty > 0) && daysSince(s) >= S.settings.idleDays;
 const debtOf = o => Math.max(0, (+o.price || 0) - (+o.prepaid || 0));
+/* Прошло больше PREPAID_LIMIT дней от предоплаты, а заказ ещё не сдан */
+const prepaidLate = o => !!o.prepaidDate && o.stage !== 'Готово' &&
+  !(o.steps && o.steps[ORDER_STEPS.length - 1]) && diffDays(todayStr(), o.prepaidDate) > PREPAID_LIMIT;
 
 function logEvent(text) {
   S.events.push({ id: uid(), date: todayStr(), text, auto: true, created: new Date().toISOString() });
@@ -178,6 +220,7 @@ function logEvent(text) {
 /* ============ Сортировка, краткая строка и действия для списков ============ */
 const SORT = {
   tasks: (a, b) => (!!a.done - !!b.done) || asc(dl(a.due), dl(b.due)),
+  trips: (a, b) => asc((a.date || '') + (a.time || ''), (b.date || '') + (b.time || '')),
   orders: (a, b) => ((a.stage === 'Готово') - (b.stage === 'Готово')) || asc(dl(a.deadline), dl(b.deadline)),
   clients: (a, b) => asc(a.name.toLowerCase(), b.name.toLowerCase()),
   stock: (a, b) => asc(a.name.toLowerCase(), b.name.toLowerCase()),
@@ -189,10 +232,25 @@ const SORT = {
 const SUM = {
   tasks: t => `<b class="${t.done ? 'done' : ''}">${esc(t.title)}</b>
     <small>${isOver(t) ? '<span class="red">просрочено · </span>' : ''}срок: ${fmtD(t.due)} · ${esc(t.cat || '—')}${t.note ? ' · ' + esc(t.note) : ''}</small>`,
-  orders: o => `<b>${esc(o.client)}</b> — ${esc(o.item || '')}
+  orders: o => {
+    const done = o.steps || [];
+    const n = done.filter(Boolean).length;
+    const late = prepaidLate(o);
+    return `<b>${esc(o.client)}</b> — ${esc(o.item || '')}
     <div><select data-act="stage" data-id="${o.id}">${STAGES.map(s => `<option ${s === o.stage ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
     <small>срок ${fmtD(o.deadline)} · сумма ${money(o.price)} · внесено ${money(o.prepaid)} · долг <b class="${debtOf(o) > 0 ? 'red' : ''}">${money(debtOf(o))}</b></small>
-    ${o.note ? `<small>${esc(o.note)}</small>` : ''}`,
+    ${late ? `<small class="red">от предоплаты (${fmtD(o.prepaidDate)}) прошло ${diffDays(todayStr(), o.prepaidDate)} дн., лимит ${PREPAID_LIMIT} дн.</small>` : ''}
+    ${o.supplier || o.ttn ? `<small>поставщик: ${esc(o.supplier || '—')} · ТТН: ${esc(o.ttn || '—')}</small>` : ''}
+    ${o.measures ? `<small>замеры: ${esc(o.measures)}</small>` : ''}
+    ${o.wishes ? `<small>пожелания: ${esc(o.wishes)}</small>` : ''}
+    ${o.photos ? `<small>фото: ${esc(o.photos)}</small>` : ''}
+    ${o.note ? `<small>${esc(o.note)}</small>` : ''}
+    <details class="steps"><summary>Шаги заказа: ${n} из ${ORDER_STEPS.length}</summary>
+      ${ORDER_STEPS.map((st, i) => `<label class="step"><input type="checkbox" data-act="step" data-id="${o.id}" data-i="${i}" ${done[i] ? 'checked' : ''}> ${esc(st)}</label>`).join('')}
+    </details>`;
+  },
+  trips: t => `<b>${fmtD(t.date)} ${esc(t.time || '')} — ${esc(t.purpose || '')}</b>
+    <small>${esc(t.client || 'без клиента')} · ${t.hours ? t.hours + ' ч' : 'время не указано'}${t.note ? ' · ' + esc(t.note) : ''}</small>`,
   clients: c => {
     const os = S.orders.filter(o => o.client === c.name);
     const paid = os.reduce((s, o) => s + (+o.prepaid || 0), 0);
@@ -329,6 +387,9 @@ function viewHome() {
   const idle = S.stock.filter(isIdle);
   const idleSum = idle.reduce((s, x) => s + (+x.qty || 0) * (+x.cost || 0), 0);
   const stat = (v, label, cls = '') => `<div class="stat"><span>${label}</span><b class="${cls}">${v}</b></div>`;
+  const trips = (S.trips || []).filter(t => t.date >= today && t.date <= wk).sort(SORT.trips);
+  const late = active.filter(prepaidLate);
+  const tripHours = (S.trips || []).filter(t => (t.date || '').startsWith(m)).reduce((s, t) => s + (+t.hours || 0), 0);
   return `
   <section class="card"><h2>Сегодня: ${fmtD(today)}</h2>
     <div class="cards">
@@ -338,7 +399,17 @@ function viewHome() {
       ${stat(money(debt), 'клиенты должны (активные заказы)', debt > 0 ? 'red' : '')}
       ${stat(money(bal), 'баланс за этот месяц', bal < 0 ? 'red' : 'green')}
       ${stat(idle.length, `залежалых позиций (${money(idleSum)})`, idle.length ? 'red' : '')}
+      ${stat(late.length, `заказов с предоплатой больше ${PREPAID_LIMIT} дн.`, late.length ? 'red' : '')}
+      ${stat(tripHours + ' ч', `время на выезды в ${m}`)}
     </div></section>
+  <section class="card"><h2>Выезды на 7 дней</h2>
+    ${trips.map(t => `<div class="row"><div class="info">${SUM.trips(t)}</div></div>`).join('')
+      || '<p class="muted">Выездов в ближайшую неделю нет.</p>'}
+  </section>
+  <section class="card"><h2>Заказы: предоплата давно, а сдачи нет</h2>
+    ${late.map(o => `<div class="row over"><div class="info">${SUM.orders(o)}</div></div>`).join('')
+      || '<p class="muted">Все заказы укладываются в срок.</p>'}
+  </section>
   <section class="card"><h2>Ближайшие дела</h2>
     ${[...over, ...soon].map(t => `<div class="row${isOver(t) ? ' over' : ''}"><div class="info">${SUM.tasks(t)}</div></div>`).join('')
       || '<p class="muted">Срочных дел нет.</p>'}
@@ -590,6 +661,16 @@ document.addEventListener('change', e => {
   if (t.dataset && t.dataset.act === 'stage') {
     const o = S.orders.find(x => x.id === t.dataset.id);
     if (o) { o.stage = t.value; logEvent(`«${o.client}»: стадия «${o.stage}»`); save(); render(); }
+  }
+  if (t.dataset && t.dataset.act === 'step') {
+    const o = S.orders.find(x => x.id === t.dataset.id);
+    if (o) {
+      const i = +t.dataset.i;
+      o.steps = o.steps || [];
+      o.steps[i] = t.checked;
+      if (t.checked) logEvent(`«${o.client}»: выполнен шаг «${ORDER_STEPS[i]}»`);
+      save(); render();
+    }
   }
   if (t.dataset && t.dataset.act === 'idle') {
     S.settings.idleDays = Math.max(1, Math.round(+t.value) || 60);
