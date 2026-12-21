@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Textile Pro — учёт, заказы и планы</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.45 system-ui,"Segoe UI",Arial,sans-serif;background:#f6f3ef;color:#2b2622}
+header{position:sticky;top:0;background:#7a3e5c;color:#fff;padding:10px 16px;z-index:5}
+header h1{margin:0 0 8px;font-size:20px}
+nav{display:flex;flex-wrap:wrap;gap:6px}
+nav button{background:#ffffff33;color:#fff;border:0;border-radius:8px;padding:8px 10px;font-size:15px;cursor:pointer}
+nav button.on{background:#fff;color:#7a3e5c;font-weight:600}
+main{max-width:1000px;margin:0 auto;padding:16px}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 1px 3px #0001}
+h2{margin:0 0 12px;font-size:20px}
+h3{font-size:17px;margin:16px 0 8px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+label{display:flex;flex-direction:column;font-size:14px;color:#6b5f58;gap:4px}
+input,select,textarea{font:inherit;font-size:16px;padding:8px;border:1px solid #cfc6bd;border-radius:8px;color:#2b2622;background:#fff}
+textarea{resize:vertical}
+input.small{width:90px;padding:4px}
+.btns{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;padding:9px 14px;border-radius:8px;border:1px solid #cfc6bd;background:#f3eee9;cursor:pointer}
+button.primary{background:#7a3e5c;color:#fff;border-color:#7a3e5c}
+button.danger{color:#a12a2a}
+.search{width:100%;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 8px;border-top:1px solid #eee7e0;flex-wrap:wrap}
+.row .info{flex:1;min-width:240px;display:flex;flex-direction:column;gap:4px}
+.row .acts{display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap}
+.row.over{border-left:4px solid #c0392b}
+.row.soon{border-left:4px solid #e0a100}
+small{color:#6b5f58;font-size:14px}
+.tag{display:inline-block;background:#efe4ea;color:#7a3e5c;border-radius:6px;padding:0 6px;font-size:13px}
+.red{color:#b03a2e}.green{color:#2e7d32}.done{text-decoration:line-through;color:#999}
+.muted{color:#8a7f78}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.stat{background:#faf7f4;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:4px}
+.stat span{font-size:14px;color:#6b5f58}
+.stat b{font-size:22px}
+table{border-collapse:collapse;width:100%}
+td{padding:6px;border-bottom:1px solid #eee7e0}
+ol li,ul li{margin-bottom:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Textile Pro</h1>
+  <nav id="nav"></nav>
+</header>
+<main id="main"></main>
+
+<script>
+/* ============ Настройки и справочники ============ */
+const KEY = 'textile-pro-v1';
+const DAY = 86400000;
+
+const TABS = [
+  ['home', 'Главная'],
+  ['tasks', 'Задачи и дедлайны'],
+  ['orders', 'Заказы'],
+  ['clients', 'Клиенты'],
+  ['stock', 'Склад'],
+  ['money', 'Деньги'],
+  ['campaigns', 'Маркетинг и WB'],
+  ['events', 'Журнал событий'],
+  ['backup', 'Копия данных'],
+];
+
+const CATS = ['Салон', 'Цех', 'Склад', 'Клиенты', 'Учёт', 'Маркетинг', 'WB'];
+const STAGES = ['Замер', 'Эскиз', 'Согласовано', 'В цехе', 'Пошив', 'Установка', 'Готово'];
+const SOURCES = ['Рекомендация', 'Сайт', 'Соцсети', 'WB', 'Повторный', 'Другое'];
+const CSTATUS = ['Новый', 'Постоянный', 'VIP', 'Неактивен'];
+const UNITS = ['м', 'шт', 'рулон', 'компл.'];
+const SCAT = ['Ткань', 'Фурнитура', 'Готовая продукция', 'Другое'];
+const CHANNELS = ['WB', 'Сайт', 'Соцсети', 'Рассылка клиентам', 'Распродажа в салоне', 'Другое'];
+const CSTAT = ['Идея', 'В работе', 'Готово', 'Остановлено'];
+const MTYPE = ['Доход', 'Расход'];
+
+/* Описание полей каждого раздела: по ним строятся формы */
+const ENT = {
+  tasks: { title: 'Задача', fields: [
+    { k: 'title', l: 'Что сделать', t: 'text', req: true },
+    { k: 'due', l: 'Срок', t: 'date' },
+    { k: 'cat', l: 'Направление', t: 'select', o: CATS },
+    { k: 'note', l: 'Комментарий', t: 'textarea' },
+  ]},
+  orders: { title: 'Заказ', fields: [
+    { k: 'client', l: 'Клиент', t: 'text', req: true, list: 'clientNames' },
+    { k: 'item', l: 'Что шьём / оформляем', t: 'text' },
+    { k: 'stage', l: 'Стадия', t: 'select', o: STAGES, d: 'Замер' },
+    { k: 'price', l: 'Сумма, ₽', t: 'number' },
+    { k: 'prepaid', l: 'Внесено клиентом, ₽', t: 'number' },
+    { k: 'deadline', l: 'Срок сдачи', t: 'date' },
+    { k: 'note', l: 'Заметки', t: 'textarea' },
+  ]},
+  clients: { title: 'Клиент', fields: [
+    { k: 'name', l: 'Имя / название', t: 'text', req: true },
+    { k: 'phone', l: 'Телефон', t: 'text' },
+    { k: 'address', l: 'Адрес / объект', t: 'text' },
+    { k: 'source', l: 'Откуда пришёл', t: 'select', o: SOURCES },
+    { k: 'status', l: 'Статус', t: 'select', o: CSTATUS, d: 'Новый' },
+    { k: 'contact', l: 'Последний контакт', t: 'date' },
+    { k: 'note', l: 'Заметки', t: 'textarea' },
+  ]},
+  stock: { title: 'Позиция склада', fields: [
+    { k: 'name', l: 'Название', t: 'text', req: true },
+    { k: 'cat', l: 'Тип', t: 'select', o: SCAT, d: 'Ткань' },
+    { k: 'qty', l: 'Количество', t: 'number' },
+    { k: 'unit', l: 'Ед. измерения', t: 'select', o: UNITS, d: 'м' },
+    { k: 'cost', l: 'Себестоимость за ед., ₽', t: 'number' },
+    { k: 'price', l: 'Цена продажи за ед., ₽', t: 'number' },
+    { k: 'note', l: 'Заметки', t: 'textarea' },
+  ]},
+  money: { title: 'Операция', fields: [
+    { k: 'date', l: 'Дата', t: 'date', req: true, d: 'today' },
+    { k: 'type', l: 'Тип', t: 'select', o: MTYPE, d: 'Доход' },
+    { k: 'amount', l: 'Сумма, ₽', t: 'number', req: true },
+    { k: 'cat', l: 'Статья (ткань, аренда, оплата клиента…)', t: 'text' },
+    { k: 'note', l: 'Комментарий', t: 'text' },
+  ]},
+  campaigns: { title: 'Кампания / акция', fields: [
+    { k: 'name', l: 'Название', t: 'text', req: true },
+    { k: 'channel', l: 'Где', t: 'select', o: CHANNELS },
+    { k: 'start', l: 'Начало', t: 'date' },
+    { k: 'end', l: 'Окончание', t: 'date' },
+    { k: 'status', l: 'Статус', t: 'select', o: CSTAT, d: 'Идея' },
+    { k: 'result', l: 'Результат / цифры', t: 'textarea' },
+  ]},
+  events: { title: 'Событие', fields: [
+    { k: 'date', l: 'Дата', t: 'date', req: true, d: 'today' },
+    { k: 'text', l: 'Что произошло', t: 'textarea', req: true },
+  ]},
+};
+
+/* ============ Состояние ============ */
+function empty() {
+  return { tasks: [], orders: [], clients: [], stock: [], money: [], campaigns: [], events: [],
+           settings: { idleDays: 60 } };
+}
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && typeof d === 'object') return { ...empty(), ...d, settings: { ...empty().settings, ...(d.settings || {}) } };
+  } catch (e) { /* пусто или повреждено — начинаем с чистого */ }
+  return empty();
+}
+let S = load();
+let tab = 'home';
+let editing = null;   // { tab, id } — что сейчас редактируется
+let search = '';
+
+function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+
+/* ============ Помощники ============ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => (Number(n) || 0).toLocaleString('ru-RU') + ' ₽';
+const todayStr = () => new Date().toLocaleDateString('en-CA'); // ГГГГ-ММ-ДД по местному времени
+const addDays = (s, n) => new Date(new Date(s).getTime() + n * DAY).toISOString().slice(0, 10);
+const diffDays = (a, b) => Math.round((new Date(a) - new Date(b)) / DAY); // a − b, в днях
+const fmtD = d => d ? d.split('-').reverse().join('.') : '—';
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const asc = (x, y) => x < y ? -1 : x > y ? 1 : 0;
+const dl = x => x || '9999-12-31';
+
+const isOver = t => !t.done && !!t.due && t.due < todayStr();
+const daysSince = s => diffDays(todayStr(), s.last || (s.created || todayStr()).slice(0, 10));
+const isIdle = s => (+s.qty > 0) && daysSince(s) >= S.settings.idleDays;
+const debtOf = o => Math.max(0, (+o.price || 0) - (+o.prepaid || 0));
+
+function logEvent(text) {
+  S.events.push({ id: uid(), date: todayStr(), text, auto: true, created: new Date().toISOString() });
+}
+
+/* ============ Сортировка, краткая строка и действия для списков ============ */
+const SORT = {
+  tasks: (a, b) => (!!a.done - !!b.done) || asc(dl(a.due), dl(b.due)),
+  orders: (a, b) => ((a.stage === 'Готово') - (b.stage === 'Готово')) || asc(dl(a.deadline), dl(b.deadline)),
+  clients: (a, b) => asc(a.name.toLowerCase(), b.name.toLowerCase()),
+  stock: (a, b) => asc(a.name.toLowerCase(), b.name.toLowerCase()),
+  money: (a, b) => asc(b.date || '', a.date || ''),
+  campaigns: (a, b) => asc(dl(a.start), dl(b.start)),
+  events: (a, b) => asc(b.date || '', a.date || '') || asc(b.created || '', a.created || ''),
+};
+
+const SUM = {
+  tasks: t => `<b class="${t.done ? 'done' : ''}">${esc(t.title)}</b>
+    <small>${isOver(t) ? '<span class="red">просрочено · </span>' : ''}срок: ${fmtD(t.due)} · ${esc(t.cat || '—')}${t.note ? ' · ' + esc(t.note) : ''}</small>`,
+  orders: o => `<b>${esc(o.client)}</b> — ${esc(o.item || '')}
+    <div><select data-act="stage" data-id="${o.id}">${STAGES.map(s => `<option ${s === o.stage ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    <small>срок ${fmtD(o.deadline)} · сумма ${money(o.price)} · внесено ${money(o.prepaid)} · долг <b class="${debtOf(o) > 0 ? 'red' : ''}">${money(debtOf(o))}</b></small>
+    ${o.note ? `<small>${esc(o.note)}</small>` : ''}`,
+  clients: c => {
+    const os = S.orders.filter(o => o.client === c.name);
+    const paid = os.reduce((s, o) => s + (+o.prepaid || 0), 0);
+    return `<b>${esc(c.name)}</b> ${c.status ? `<span class="tag">${esc(c.status)}</span>` : ''}
+      <small>${esc(c.phone || 'без телефона')} · ${esc(c.address || 'адрес не указан')} · пришёл: ${esc(c.source || '—')}</small>
+      <small>заказов: ${os.length}, внесено всего ${money(paid)} · последний контакт ${fmtD(c.contact)}</small>
+      ${c.note ? `<small>${esc(c.note)}</small>` : ''}`;
+  },
+  stock: s => {
+    const d = daysSince(s);
+    return `<b>${esc(s.name)}</b> ${s.cat ? `<span class="tag">${esc(s.cat)}</span>` : ''}
+      <small>остаток: <b>${s.qty || 0} ${esc(s.unit || '')}</b> · себестоимость ${money(s.cost)} · цена ${money(s.price)} · стоимость остатка ${money((+s.qty || 0) * (+s.cost || 0))}</small>
+      <small>${isIdle(s) ? `<span class="red">залежалось: ${d} дн.</span>` : `без движения ${d} дн.`}</small>
+      ${s.note ? `<small>${esc(s.note)}</small>` : ''}`;
+  },
+  money: m => `<b class="${m.type === 'Доход' ? 'green' : 'red'}">${m.type === 'Доход' ? '+' : '−'} ${money(m.amount)}</b> · ${fmtD(m.date)}
+    <small>${esc(m.cat || '')} ${esc(m.note || '')}</small>`,
+  campaigns: c => `<b>${esc(c.name)}</b> <span class="tag">${esc(c.channel || '')}</span> <span class="tag">${esc(c.status || '')}</span>
+    <small>${fmtD(c.start)} — ${fmtD(c.end)}</small>${c.result ? `<small>Результат: ${esc(c.result)}</small>` : ''}`,
+  events: e => `<small>${fmtD(e.date)}${e.auto ? ' · авто' : ''}</small> ${esc(e.text)}`,
+};
+
+const ACTS = {
+  tasks: t => `<button data-act="toggle" data-id="${t.id}">${t.done ? 'Вернуть' : 'Выполнено ✓'}</button>`,
+};
+
+const ROWCLS = {
+  tasks: t => isOver(t) ? ' over' : '',
+  orders: o => (o.stage !== 'Готово' && o.deadline && o.deadline <= addDays(todayStr(), 2)) ? ' soon' : '',
+};
+
+/* ============ Формы ============ */
+function fieldHtml(f, item) {
+  const v = item ? item[f.k] : (f.d === 'today' ? todayStr() : (f.d ?? ''));
+  const req = f.req ? ' required' : '';
+  if (f.t === 'select') {
+    return `<label>${esc(f.l)}<select name="${f.k}">${f.o.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+  }
+  if (f.t === 'textarea') {
+    return `<label>${esc(f.l)}<textarea name="${f.k}" rows="2">${esc(v)}</textarea></label>`;
+  }
+  const extra = f.t === 'number' ? ' step="any" min="0"' : '';
+  const list = f.list ? ` list="${f.list}"` : '';
+  return `<label>${esc(f.l)}<input name="${f.k}" type="${f.t}"${extra} value="${esc(v)}"${req}${list}></label>`;
+}
+
+function viewEntity(key) {
+  const def = ENT[key];
+  const it = editing && editing.tab === key ? S[key].find(x => x.id === editing.id) : null;
+  const extra = key === 'money' ? moneyBox() : key === 'stock' ? stockBox() : '';
+  const clientList = key === 'orders'
+    ? `<datalist id="clientNames">${S.clients.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>` : '';
+  return `${extra}
+  <section class="card">
+    <h2>${it ? 'Изменить' : 'Добавить'}: ${def.title}</h2>
+    <form data-form="${key}">
+      ${def.fields.map(f => fieldHtml(f, it)).join('')}
+      ${clientList}
+      <div class="btns">
+        <button class="primary" type="submit">Сохранить</button>
+        ${it ? '<button type="button" data-act="cancel">Отмена</button>' : ''}
+      </div>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Список (${S[key].length})</h2>
+    <input class="search" placeholder="Поиск…" value="${esc(search)}" data-search>
+    <div id="list">${listHtml(key)}</div>
+  </section>`;
+}
+
+function listHtml(key) {
+  let arr = S[key].slice().sort(SORT[key]);
+  const q = search.trim().toLowerCase();
+  if (q) arr = arr.filter(x => JSON.stringify(x).toLowerCase().includes(q));
+  if (!arr.length) return '<p class="muted">Пока пусто. Заполните форму выше.</p>';
+  return arr.map(it => `
+    <div class="row${ROWCLS[key] ? ROWCLS[key](it) : ''}">
+      <div class="info">${SUM[key](it)}</div>
+      <div class="acts">${ACTS[key] ? ACTS[key](it) : ''}
+        <button data-act="edit" data-id="${it.id}">Изменить</button>
+        <button class="danger" data-act="del" data-id="${it.id}">Удалить</button>
+      </div>
+    </div>`).join('');
+}
+
+/* ============ Блоки над списками ============ */
+function moneyBox() {
+  const m = todayStr().slice(0, 7);
+  const sum = (arr, type) => arr.filter(x => x.type === type).reduce((s, x) => s + (+x.amount || 0), 0);
+  const cur = S.money.filter(x => (x.date || '').startsWith(m));
+  const inc = sum(cur, 'Доход'), exp = sum(cur, 'Расход');
+  const bal = sum(S.money, 'Доход') - sum(S.money, 'Расход');
+  const cats = {};
+  cur.filter(x => x.type === 'Расход').forEach(x => { const k = x.cat || 'Без статьи'; cats[k] = (cats[k] || 0) + (+x.amount || 0); });
+  const rows = Object.entries(cats).sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${money(v)}</td></tr>`).join('')
+    || '<tr><td class="muted">расходов в этом месяце пока нет</td></tr>';
+  return `<section class="card"><h2>Итоги за ${m}</h2>
+    <div class="cards">
+      <div class="stat"><span>Доходы за месяц</span><b class="green">${money(inc)}</b></div>
+      <div class="stat"><span>Расходы за месяц</span><b class="red">${money(exp)}</b></div>
+      <div class="stat"><span>Баланс за всё время</span><b>${money(bal)}</b></div>
+    </div>
+    <h3>Расходы за месяц по статьям</h3><table>${rows}</table></section>`;
+}
+
+function stockBox() {
+  const idle = S.stock.filter(isIdle).sort((a, b) => daysSince(b) - daysSince(a));
+  const items = idle.map(s => {
+    const d = daysSince(s);
+    const advice = d >= S.settings.idleDays * 2 ? 'большая скидка (около 30%) или набор в комплект' : 'скидка около 15% в салоне или на WB';
+    return `<li><b>${esc(s.name)}</b> — ${s.qty} ${esc(s.unit || '')}, без движения ${d} дн. Идея: ${advice}.</li>`;
+  }).join('') || '<li class="muted">Залежавшихся позиций нет 👍</li>';
+  return `<section class="card"><h2>Залежавшийся товар</h2>
+    <p>Считаем «залежавшимся», если без движения больше <input class="small" type="number" min="1" value="${S.settings.idleDays}" data-act="idle"> дней.
+    Идеи ниже — для распродажи; их можно завести как акцию в разделе «Маркетинг и WB».</p>
+    <ul>${items}</ul></section>`;
+}
+
+/* ============ Главная ============ */
+function viewHome() {
+  const today = todayStr(), wk = addDays(today, 7);
+  const open = S.tasks.filter(x => !x.done);
+  const over = open.filter(isOver);
+  const soon = open.filter(x => x.due && x.due >= today && x.due <= wk).sort(SORT.tasks);
+  const active = S.orders.filter(o => o.stage !== 'Готово');
+  const dueO = active.filter(o => o.deadline && o.deadline <= wk).sort(SORT.orders);
+  const debt = active.reduce((s, o) => s + debtOf(o), 0);
+  const m = today.slice(0, 7);
+  const cur = S.money.filter(x => (x.date || '').startsWith(m));
+  const bal = cur.reduce((s, x) => s + (x.type === 'Доход' ? 1 : -1) * (+x.amount || 0), 0);
+  const idle = S.stock.filter(isIdle);
+  const idleSum = idle.reduce((s, x) => s + (+x.qty || 0) * (+x.cost || 0), 0);
+  const stat = (v, label, cls = '') => `<div class="stat"><span>${label}</span><b class="${cls}">${v}</b></div>`;
+  return `
+  <section class="card"><h2>Сегодня: ${fmtD(today)}</h2>
+    <div class="cards">
+      ${stat(over.length, 'задач просрочено', over.length ? 'red' : '')}
+      ${stat(soon.length + over.length, 'дел на ближайшие 7 дней')}
+      ${stat(dueO.length, 'заказов к сроку за 7 дней', dueO.length ? 'red' : '')}
+      ${stat(money(debt), 'клиенты должны (активные заказы)', debt > 0 ? 'red' : '')}
+      ${stat(money(bal), 'баланс за этот месяц', bal < 0 ? 'red' : 'green')}
+      ${stat(idle.length, `залежалых позиций (${money(idleSum)})`, idle.length ? 'red' : '')}
+    </div></section>
+  <section class="card"><h2>Ближайшие дела</h2>
+    ${[...over, ...soon].map(t => `<div class="row${isOver(t) ? ' over' : ''}"><div class="info">${SUM.tasks(t)}</div></div>`).join('')
+      || '<p class="muted">Срочных дел нет.</p>'}
+  </section>
+  <section class="card"><h2>Заказы к сроку</h2>
+    ${dueO.map(o => `<div class="row${ROWCLS.orders(o)}"><div class="info">${SUM.orders(o)}</div></div>`).join('')
+      || '<p class="muted">Заказов с близким сроком нет.</p>'}
+  </section>
+  <section class="card"><h2>С чего начать</h2>
+    <ol>
+      <li>Добавьте клиентов в раздел «Клиенты».</li>
+      <li>Заводите заказы: стадию меняйте прямо в списке, все изменения записываются в «Журнал событий».</li>
+      <li>Ткани и фурнитуру записывайте в «Склад» — там видно, что залежалось.</li>
+      <li>Все деньги (оплаты клиентов и расходы) — в «Деньги».</li>
+      <li>Планы и дедлайны — в «Задачи и дедлайны». Просроченное подсвечивается красным.</li>
+      <li>Раз в неделю сохраняйте копию в «Копия данных».</li>
+    </ol>
+  </section>`;
+}
+
+/* ============ Копия данных ============ */
+function viewBackup() {
+  return `<section class="card"><h2>Копия данных</h2>
+    <p>Все записи хранятся в этом браузере, на этом компьютере. Чтобы ничего не потерять,
+    делайте копию раз в неделю и сохраняйте файл (например, в Google Drive).</p>
+    <div class="btns"><button class="primary" data-act="export">Скачать копию (.json)</button></div>
+    <h3>Загрузить копию из файла</h3>
+    <p>Текущие данные будут заменены данными из файла.</p>
+    <input type="file" accept=".json,application/json" id="importFile">
+    <div class="btns" style="margin-top:16px"><button class="danger" data-act="clear">Очистить все данные</button></div>
+  </section>`;
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `textile-pro-${todayStr()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function importData(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const d = JSON.parse(reader.result);
+      if (!d || typeof d !== 'object' || !Array.isArray(d.orders)) throw new Error('не похоже на копию Textile Pro');
+      if (!confirm('Заменить текущие данные данными из файла?')) return;
+      S = { ...empty(), ...d, settings: { ...empty().settings, ...(d.settings || {}) } };
+      save(); render();
+      alert('Копия загружена.');
+    } catch (e) {
+      alert('Не удалось загрузить файл: ' + e.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* ============ Отрисовка ============ */
+function render() {
+  $('#nav').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
+  let html;
+  if (tab === 'home') html = viewHome();
+  else if (tab === 'backup') html = viewBackup();
+  else html = viewEntity(tab);
+  $('#main').innerHTML = html;
+}
+
+/* Сохранение формы */
+document.addEventListener('submit', e => {
+  const f = e.target.closest('form[data-form]');
+  if (!f) return;
+  e.preventDefault();
+  const key = f.dataset.form, def = ENT[key], data = {};
+  for (const fd of def.fields) {
+    let v = f.elements[fd.k] ? f.elements[fd.k].value : '';
+    if (fd.t === 'number') v = v === '' ? 0 : Number(v);
+    else if (typeof v === 'string') v = v.trim();
+    data[fd.k] = v;
+  }
+  const missing = def.fields.find(fd => fd.req && !String(data[fd.k]).trim());
+  if (missing) { alert('Заполните поле: ' + missing.l); return; }
+
+  if (editing && editing.tab === key) {
+    const it = S[key].find(x => x.id === editing.id);
+    if (it) {
+      const old = { ...it };
+      Object.assign(it, data);
+      if (key === 'orders' && old.stage !== it.stage) logEvent(`«${it.client}»: стадия «${it.stage}»`);
+      if (key === 'stock' && old.qty !== it.qty) it.last = todayStr();
+    }
+  } else {
+    const it = { id: uid(), created: new Date().toISOString(), ...data };
+    if (key === 'stock') it.last = todayStr();
+    S[key].push(it);
+    if (key === 'orders') logEvent(`Новый заказ: ${it.client}${it.item ? ' — ' + it.item : ''}, срок ${fmtD(it.deadline)}`);
+    if (key === 'clients') logEvent(`Новый клиент: ${it.name}`);
+    if (key === 'money') logEvent(`${it.type}: ${money(it.amount)}${it.cat ? ' — ' + it.cat : ''}${it.note ? ' (' + it.note + ')' : ''}`);
+    if (key === 'campaigns') logEvent(`Новая кампания: ${it.name}`);
+  }
+  editing = null;
+  save(); render();
+});
+
+/* Нажатия кнопок */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab],[data-act]');
+  if (!t) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; editing = null; search = ''; render(); window.scrollTo(0, 0); return; }
+  const act = t.dataset.act, id = t.dataset.id;
+  if (act === 'edit') { editing = { tab, id }; render(); window.scrollTo(0, 0); return; }
+  if (act === 'cancel') { editing = null; render(); return; }
+  if (act === 'del') {
+    if (!confirm('Удалить запись?')) return;
+    S[tab] = S[tab].filter(x => x.id !== id);
+    if (editing && editing.id === id) editing = null;
+    save(); render(); return;
+  }
+  if (act === 'toggle') {
+    const it = S.tasks.find(x => x.id === id);
+    if (it) it.done = !it.done;
+    save(); render(); return;
+  }
+  if (act === 'export') { exportData(); return; }
+  if (act === 'clear') {
+    if (!confirm('Точно удалить ВСЕ данные? Сначала лучше скачать копию.')) return;
+    S = empty(); editing = null; save(); render(); return;
+  }
+});
+
+/* Изменения в списках: стадия заказа, порог залежавшегося */
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset && t.dataset.act === 'stage') {
+    const o = S.orders.find(x => x.id === t.dataset.id);
+    if (o) { o.stage = t.value; logEvent(`«${o.client}»: стадия «${o.stage}»`); save(); render(); }
+  }
+  if (t.dataset && t.dataset.act === 'idle') {
+    S.settings.idleDays = Math.max(1, Math.round(+t.value) || 60);
+    save(); render();
+  }
+  if (t.id === 'importFile') importData(t.files[0]);
+});
+
+/* Поиск — обновляем только список, чтобы не терять фокус в поле */
+document.addEventListener('input', e => {
+  if (e.target.dataset && e.target.dataset.search !== undefined) {
+    search = e.target.value;
+    const list = $('#list');
+    if (list) list.innerHTML = listHtml(tab);
+  }
+});
+
+render();
+</script>
+</body>
+</html>
