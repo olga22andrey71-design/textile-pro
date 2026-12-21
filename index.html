@@ -458,7 +458,7 @@ function updateCalc() {
   out.innerHTML = `
     <div class="cards">
       <div class="stat"><span>Ширина готового изделия</span><b>${m(v.width)}</b></div>
-      <div class="stat"><span>Ширина в крое</span><b>${m(v.cut)}</b></div>
+      <div class="stat"><span>Ширина в крое (L×k + припуск)</span><b>${m(v.cut)}</b><small class="muted">${m(v.width)} + ${(v.cut - v.width).toFixed(2).replace('.', ',')} м</small></div>
       <div class="stat"><span>Высота в ТЗ</span><b>${ok ? cm(v.mode === 'loop' ? v.loop : v.top) : '—'}</b></div>
       <div class="stat"><span>Высота в крое</span><b>${ok ? cm(v.cutH) : '—'}</b></div>
     </div>
