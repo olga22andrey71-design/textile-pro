@@ -73,7 +73,8 @@ const STAGES = ['Замер', 'Эскиз', 'Согласовано', 'В цех
 const SOURCES = ['Рекомендация', 'Сайт', 'Соцсети', 'WB', 'Повторный', 'Другое'];
 const CSTATUS = ['Новый', 'Постоянный', 'VIP', 'Неактивен'];
 const UNITS = ['м', 'шт', 'рулон', 'компл.'];
-const SCAT = ['Ткань', 'Фурнитура', 'Готовая продукция', 'Другое'];
+const SCAT = ['Ткань', 'Сетка с вышивкой', 'Портьерная ткань с рисунком', 'Фурнитура', 'Готовая продукция', 'Другое'];
+const PRODUCTS = ['Шторы', 'Тюль', 'Римские шторы', 'Ламбрекен', 'Портьеры', 'Другое'];
 const CHANNELS = ['WB', 'Сайт', 'Соцсети', 'Рассылка клиентам', 'Распродажа в салоне', 'Другое'];
 const CSTAT = ['Идея', 'В работе', 'Готово', 'Остановлено'];
 const MTYPE = ['Доход', 'Расход'];
@@ -88,7 +89,7 @@ const ENT = {
   ]},
   orders: { title: 'Заказ', fields: [
     { k: 'client', l: 'Клиент', t: 'text', req: true, list: 'clientNames' },
-    { k: 'item', l: 'Что шьём / оформляем', t: 'text' },
+    { k: 'item', l: 'Что шьём / оформляем', t: 'text', list: 'productNames' },
     { k: 'stage', l: 'Стадия', t: 'select', o: STAGES, d: 'Замер' },
     { k: 'price', l: 'Сумма, ₽', t: 'number' },
     { k: 'prepaid', l: 'Внесено клиентом, ₽', t: 'number' },
@@ -243,7 +244,8 @@ function viewEntity(key) {
   const it = editing && editing.tab === key ? S[key].find(x => x.id === editing.id) : null;
   const extra = key === 'money' ? moneyBox() : key === 'stock' ? stockBox() : '';
   const clientList = key === 'orders'
-    ? `<datalist id="clientNames">${S.clients.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>` : '';
+    ? `<datalist id="clientNames">${S.clients.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
+       <datalist id="productNames">${PRODUCTS.map(p => `<option value="${esc(p)}">`).join('')}</datalist>` : '';
   return `${extra}
   <section class="card">
     <h2>${it ? 'Изменить' : 'Добавить'}: ${def.title}</h2>
