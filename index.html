@@ -83,11 +83,13 @@ const MTYPE = ['Доход', 'Расход'];
 const TRIP_PURPOSE = ['Замер', 'Вывешивание', 'Получить изделие у швеи', 'Другое'];
 /* Расчёт размеров изделия по правилам Ольги */
 const CORNICE = [
-  ['plastic', 'Пластиковая шина', 2.0],
-  ['alu', 'Алюминиевый профиль потолочный', 2.0],
-  ['st41', 'СТ-41 (замер от верха карниза)', 4.5],
-  ['pipe', 'Труба (формула пока не задана)', null],
+  // [код, название, отступ от замера, замер от верха карниза?]
+  ['plastic', 'Пластиковая шина (замер от низа карниза)', 2.0, false],
+  ['alu', 'Алюминиевый профиль потолочный (замер от низа карниза)', 2.0, false],
+  ['st41', 'СТ-41 (замер от верха карниза)', 4.5, true],
+  ['pipe', 'Труба (замер от верха трубы)', 5.5, true],
 ];
+const PRODUCTS_CALC = { 'Портьеры': 10, 'Шторы': 0, 'Тюль': 0 }; // обработка низа, см (портьеры — двойная подгибка 5 см)
 const PREPAID_LIMIT = 14; // дней от предоплаты до сдачи заказа
 /* Шаги заказной позиции: от заказа ткани до сдачи клиенту. Порядок важен. */
 const ORDER_STEPS = [
@@ -383,17 +385,22 @@ function stockBox() {
 /* ============ Расчёт изделия ============ */
 function viewCalc() {
   return `<section class="card"><h2>Расчёт размеров изделия</h2>
-    <p>Заполните поля, результат пересчитывается сразу. Ширина: L × k. Высота: замер минус отступ по типу карниза минус зазор от пола.</p>
+    <p>Заполните поля, результат пересчитывается сразу.</p>
     <form data-calc>
       <label>Тип карниза<select name="cornice">${CORNICE.map(c => `<option value="${c[0]}">${c[1]}</option>`).join('')}</select></label>
-      <label>Замер до пола, см<input name="measure" type="number" step="0.1" min="0"></label>
-      <label>Длина карниза L, м<input name="L" type="number" step="0.01" min="0"></label>
-      <label>Коэффициент сборки k<input name="k" type="number" step="0.1" min="1" value="2"></label>
-      <label>Припуск на обработку в крое, м<input name="allow" type="number" step="0.01" min="0" value="0"></label>
-      <label>Низ изделия<select name="gap">
+      <label>Замер, см (от низа карниза или от верха — по типу выше)<input name="measure" type="number" step="0.1" min="0"></label>
+      <label>Замер до пола: зазор, см<select name="gap">
         <option value="0">доходит до пола</option><option value="0.5">не доходит 0,5 см</option>
         <option value="1">не доходит 1,0 см</option><option value="1.5">не доходит 1,5 см</option></select></label>
-      <label>Гребешок, см<input name="comb" type="number" step="0.1" min="0" value="0"></label>
+      <label>Длина карниза L, м<input name="L" type="number" step="0.01" min="0"></label>
+      <label>Коэффициент сборки k<input name="k" type="number" step="0.1" min="1" value="2"></label>
+      <label>Припуск на обработку в крое по ширине, м<input name="allow" type="number" step="0.01" min="0" value="0"></label>
+      <label>Изделие<select name="product">${Object.keys(PRODUCTS_CALC).map(p => `<option>${p}</option>`).join('')}</select></label>
+      <label>Гребешок, см (0, если нет)<input name="comb" type="number" step="0.1" min="0" value="0"></label>
+      <label>Ширина шторной ленты, см (из карточки товара)<input name="tape" type="number" step="0.1" min="0" value="0"></label>
+      <label>В ТЗ высоту даём<select name="mode">
+        <option value="loop">от петли до низа изделия</option>
+        <option value="top">габаритную: от верха изделия до низа</option></select></label>
     </form>
     <div id="calcOut" class="calc-out"></div>
   </section>`;
@@ -402,12 +409,14 @@ function viewCalc() {
 function calcValues(f) {
   const num = v => parseFloat(String(v ?? '').replace(',', '.')) || 0;
   const c = CORNICE.find(x => x[0] === f.cornice) || CORNICE[0];
-  const L = num(f.L), k = num(f.k), allow = num(f.allow), M = num(f.measure), gap = num(f.gap), comb = num(f.comb);
-  const width = L * k;                       // ширина готового изделия, м
-  const cut = width + allow;                 // ширина в крое, м
-  const loop = c[2] === null ? null : M - c[2] - gap;   // высота от петли до низа, см
-  const full = loop === null ? null : loop + comb;      // габаритная высота, см (уточнить с Ольгой)
-  return { width, cut, loop, full, hasFormula: c[2] !== null };
+  const L = num(f.L), k = num(f.k), allow = num(f.allow), M = num(f.measure), gap = num(f.gap);
+  const comb = num(f.comb), tape = num(f.tape), hem = PRODUCTS_CALC[f.product] ?? 0;
+  const width = L * k;                                   // ширина готового изделия, м
+  const cut = width + allow;                             // ширина в крое, м
+  const loop = M ? M - c[2] - gap : null;                // высота от петли до низа, см
+  const top = loop === null ? null : loop + comb;        // габаритная высота: от верха до низа (гребешок входит), см
+  const cutH = top === null ? null : top + tape + hem;   // высота в крое, см
+  return { width, cut, loop, top, cutH, comb, tape, hem, mode: f.mode, fromTop: c[3], product: f.product };
 }
 
 function updateCalc() {
@@ -417,14 +426,20 @@ function updateCalc() {
   const v = calcValues(Object.fromEntries(new FormData(form)));
   const m = x => x.toFixed(2).replace('.', ',') + ' м';
   const cm = x => x.toFixed(1).replace('.', ',') + ' см';
+  const ok = v.loop !== null;
+  const tz = !ok ? '—' : v.mode === 'loop'
+    ? `${cm(v.loop)} от петли до низа. Гребешок ${cm(v.comb)} — указать от петли.`
+    : `${cm(v.top)} от верха до низа (габарит). Гребешок ${cm(v.comb)} входит в габарит, высота отмеряется от петли.`;
   out.innerHTML = `
     <div class="cards">
       <div class="stat"><span>Ширина готового изделия</span><b>${m(v.width)}</b></div>
       <div class="stat"><span>Ширина в крое</span><b>${m(v.cut)}</b></div>
-      <div class="stat"><span>Высота от петли до низа</span><b>${v.hasFormula ? cm(v.loop) : 'формула не задана'}</b></div>
-      <div class="stat"><span>Габаритная высота (верх до низа)</span><b>${v.hasFormula ? cm(v.full) : '—'}</b></div>
+      <div class="stat"><span>Высота в ТЗ</span><b>${ok ? cm(v.mode === 'loop' ? v.loop : v.top) : '—'}</b></div>
+      <div class="stat"><span>Высота в крое</span><b>${ok ? cm(v.cutH) : '—'}</b></div>
     </div>
-    <small class="muted">Габаритная высота = высота от петли + гребешок. Проверьте это правило перед тем, как писать в ТЗ.</small>`;
+    <p><b>Для ТЗ:</b> ${tz}</p>
+    <small class="muted">В крое по высоте добавлено: ширина шторной ленты ${cm(v.tape)} (сверху) и низ ${cm(v.hem)} (${esc(v.product)}). ${v.fromTop ? 'Замер от верха карниза.' : ''}
+    ${v.product === 'Шторы' ? ' Для штор обработку низа пока не задали — стоит 0 см.' : ''}</small>`;
 }
 
 /* ============ Главная ============ */
