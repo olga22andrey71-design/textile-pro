@@ -368,6 +368,11 @@ function viewBackup() {
     <h3>Загрузить копию из файла</h3>
     <p>Текущие данные будут заменены данными из файла.</p>
     <input type="file" accept=".json,application/json" id="importFile">
+    <h3>Перенос заказов из таблицы «Система учёта Textile» (CSV)</h3>
+    <p>В Google Таблице откройте лист «Заказы» → Файл → Скачать → CSV и выберите этот файл здесь.
+    Переносятся незакрытые заказы и заказы за последние 12 месяцев. Отменённые («Возврат») не переносятся.
+    Перед добавлением покажем, сколько строк будет перенесено. Файл читается только в этом браузере.</p>
+    <input type="file" accept=".csv,text/csv" id="csvFile">
     <div class="btns" style="margin-top:16px"><button class="danger" data-act="clear">Очистить все данные</button></div>
   </section>`;
 }
@@ -394,6 +399,114 @@ function importData(file) {
       alert('Копия загружена.');
     } catch (e) {
       alert('Не удалось загрузить файл: ' + e.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* ============ Импорт заказов из CSV (Google Таблицы) ============ */
+function parseCsv(text) {
+  const first = (text.split(/\r?\n/)[0] || '');
+  const delim = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += c;
+    } else if (c === '"') q = true;
+    else if (c === delim) { row.push(cur); cur = ''; }
+    else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (c !== '\r') cur += c;
+  }
+  if (cur.length || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim() !== ''));
+}
+
+function toIso(v) {
+  v = String(v ?? '').trim();
+  if (!v) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const m = v.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const n = Number(v.replace(',', '.'));
+  if (Number.isFinite(n) && n > 20000 && n < 80000) {
+    return new Date(Date.UTC(1899, 11, 30) + Math.round(n) * DAY).toISOString().slice(0, 10);
+  }
+  return '';
+}
+
+const toNum = v => {
+  const n = parseFloat(String(v ?? '').replace(/[\s\u00a0₽]/g, '').replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
+};
+
+const SHEET_STAGE = { 'Принят': 'В цехе', 'Готово': 'Установка', 'Сдан': 'Готово' };
+
+function importOrdersCsv(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const rows = parseCsv(String(reader.result).replace(/^\uFEFF/, ''));
+      const head = rows[0].map(h => h.trim().toLowerCase());
+      const col = name => head.indexOf(name);
+      const C = {
+        no: col('номер заказа'), date: col('дата заказа'), last: col('фамилия'), first: col('имя'),
+        mid: col('отчество'), phone: col('номер телефона'), sum: col('сумма заказа со скидкой'),
+        prepaid: col('полная предоплата'), status: col('статус заказа'), pay: col('статус оплаты'),
+        deadline: col('дедлайн'),
+      };
+      const missing = Object.keys(C).filter(k => C[k] < 0);
+      if (missing.length) throw new Error('в файле не найдены колонки: ' + missing.join(', ') + '. Скачайте именно лист «Заказы».');
+
+      const cut = addDays(todayStr(), -365);
+      const existing = new Set(S.orders.map(o => o.sheetNo).filter(Boolean));
+      const clientsByName = new Map(S.clients.map(c => [c.name.toLowerCase(), c]));
+      const newOrders = [], newClients = [];
+      const cnt = { cancelled: 0, old: 0, dup: 0, noNo: 0 };
+
+      for (const r of rows.slice(1)) {
+        const g = i => (r[i] ?? '').trim();
+        const no = g(C.no);
+        if (!no) { cnt.noNo++; continue; }
+        const status = g(C.status), pay = g(C.pay), date = toIso(g(C.date));
+        if (status === 'Возврат') { cnt.cancelled++; continue; }
+        const closed = status === 'Сдан' && pay === 'Оплата';
+        if (closed && !(date && date >= cut)) { cnt.old++; continue; }
+        if (existing.has(no)) { cnt.dup++; continue; }
+        existing.add(no);
+
+        const name = [g(C.last), g(C.first), g(C.mid)].filter(Boolean).join(' ') || `Без имени (заказ ${no})`;
+        const phone = g(C.phone);
+        let client = clientsByName.get(name.toLowerCase());
+        if (!client) {
+          client = { id: uid(), created: new Date().toISOString(), name, phone, address: '', source: 'Другое',
+                     status: 'Постоянный', contact: '', note: 'Перенесён из таблицы' };
+          clientsByName.set(name.toLowerCase(), client);
+          newClients.push(client);
+        } else if (!client.phone && phone) client.phone = phone;
+
+        newOrders.push({
+          id: uid(), created: new Date().toISOString(), sheetNo: no,
+          client: name, item: '', stage: SHEET_STAGE[status] || 'Замер',
+          price: toNum(g(C.sum)), prepaid: toNum(g(C.prepaid)), deadline: toIso(g(C.deadline)),
+          note: `Заказ № ${no}. Статус в таблице: ${status || '—'}; оплата: ${pay || '—'}`,
+        });
+      }
+
+      const msg = `Будет перенесено заказов: ${newOrders.length}\nНовых клиентов: ${newClients.length}\n\n` +
+        `Пропущено: отменённых («Возврат») ${cnt.cancelled}, закрытых старше 12 месяцев ${cnt.old}, уже есть в приложении ${cnt.dup}.\n\n` +
+        `Стадии: «Принят» → В цехе, «Готово» → Установка, «Сдан» → Готово. Их можно поменять в списке заказов.\n\nДобавить?`;
+      if (!newOrders.length) { alert('Нечего переносить.\n\n' + msg.split('\n\n')[1]); return; }
+      if (!confirm(msg)) return;
+      S.clients.push(...newClients);
+      S.orders.push(...newOrders);
+      logEvent(`Перенос заказов из таблицы: ${newOrders.length} шт., новых клиентов ${newClients.length}`);
+      save(); render();
+      alert('Готово: заказы добавлены. Проверьте список в разделе «Заказы».');
+    } catch (e) {
+      alert('Не удалось прочитать файл: ' + e.message);
     }
   };
   reader.readAsText(file);
@@ -483,6 +596,7 @@ document.addEventListener('change', e => {
     save(); render();
   }
   if (t.id === 'importFile') importData(t.files[0]);
+  if (t.id === 'csvFile') importOrdersCsv(t.files[0]);
 });
 
 /* Поиск — обновляем только список, чтобы не терять фокус в поле */
