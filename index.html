@@ -135,6 +135,8 @@ const ENT = {
     { k: 'deadline', l: 'Срок сдачи', t: 'date' },
     { k: 'prepaidDate', l: 'Дата предоплаты', t: 'date' },
     { k: 'supplier', l: 'Поставщик ткани', t: 'text' },
+    { k: 'supplierDecor', l: 'Поставщик шторной и декоративной фурнитуры', t: 'text' },
+    { k: 'supplierCornice', l: 'Поставщик карнизов', t: 'text' },
     { k: 'ttn', l: 'Номер ТТН (СДЭК)', t: 'text' },
     { k: 'measures', l: 'Замеры (ширина, высота, карниз)', t: 'textarea' },
     { k: 'wishes', l: 'Пожелания клиента', t: 'textarea' },
@@ -254,7 +256,7 @@ const SUM = {
     <div><select data-act="stage" data-id="${o.id}">${STAGES.map(s => `<option ${s === o.stage ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
     <small>срок ${fmtD(o.deadline)} · сумма ${money(o.price)} · внесено ${money(o.prepaid)} · долг <b class="${debtOf(o) > 0 ? 'red' : ''}">${money(debtOf(o))}</b></small>
     ${late ? `<small class="red">от предоплаты (${fmtD(o.prepaidDate)}) прошло ${diffDays(todayStr(), o.prepaidDate)} дн., лимит ${PREPAID_LIMIT} дн.</small>` : ''}
-    ${o.supplier || o.ttn ? `<small>поставщик: ${esc(o.supplier || '—')} · ТТН: ${esc(o.ttn || '—')}</small>` : ''}
+    ${o.supplier || o.supplierDecor || o.supplierCornice || o.ttn ? `<small>ткань: ${esc(o.supplier || '—')} · фурнитура: ${esc(o.supplierDecor || '—')} · карнизы: ${esc(o.supplierCornice || '—')} · ТТН: ${esc(o.ttn || '—')}</small>` : ''}
     ${o.measures ? `<small>замеры: ${esc(o.measures)}</small>` : ''}
     ${o.wishes ? `<small>пожелания: ${esc(o.wishes)}</small>` : ''}
     ${o.photos ? `<small>фото: ${esc(o.photos)}</small>` : ''}
